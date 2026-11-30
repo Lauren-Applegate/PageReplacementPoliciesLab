@@ -11,7 +11,7 @@ int main(int argc, char* argv[]) {
         // Tell parent to trace this process
         ptrace(static_cast<__ptrace_request>(PTRACE_TRACEME), getpid(), nullptr, nullptr);
         raise(SIGSTOP); // stop myself so the parent can start tracing
-        char *args[] = {(char *) "ls", (char *) "-l", nullptr};
+        char *args[] = {(char *) "./short-loop", nullptr};
         execvp(args[0], args);
     } else {
         ptrace_syscall_info sc_info;
@@ -21,7 +21,7 @@ int main(int argc, char* argv[]) {
         ptrace((__ptrace_request) PTRACE_SETOPTIONS, ch_pid, nullptr, PTRACE_O_TRACESYSGOOD);
         perror("After PTRACE_SETOPTIONS");
         // Start tracing at the (first) system call of the child process
-        ptrace((__ptrace_request) PTRACE_SYSCALL, ch_pid, nullptr, nullptr);
+        ptrace((__ptrace_request) PTRACE_SINGLESTEP, ch_pid, nullptr, nullptr);
         perror("After PTRACE_SYSCALL");
         while(true) {
             pid_t who = wait(nullptr);
@@ -29,7 +29,7 @@ int main(int argc, char* argv[]) {
                 perror("After parent wait in loop");
             if (who == -1 || errno) break;
             // Get information about the current system call
-            ptrace((__ptrace_request) PTRACE_GET_SYSCALL_INFO, ch_pid, sizeof(sc_info), &sc_info);
+            ptrace((__ptrace_request) PTRACE_GETREGS, ch_pid, sizeof(sc_info), &sc_info);
             if (errno)
                 perror("After GET_SYSCALL_INFO");
             switch(sc_info.op) {
@@ -51,7 +51,7 @@ int main(int argc, char* argv[]) {
                     std::printf("Unknown action ?????\n");
             }
             // Continue tracing to the next system call of the child process
-            ptrace((__ptrace_request) PTRACE_SYSCALL, ch_pid, nullptr, nullptr);
+            ptrace((__ptrace_request) PTRACE_SINGLESTEP, ch_pid, nullptr, nullptr);
         }
         std::cout << "From Parent" << std::endl;
     }
