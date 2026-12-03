@@ -7,12 +7,28 @@
 #include <sys/user.h>
 #include <string>  
 #include <cstdlib>
-#include <set>
+#include <deque>
+#include <list>
+#include <map>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
 
-//Temporary for testing counter functionality
-std::set<unsigned long long> seen_pages;
-bool access_page(unsigned long long page) {
-    return seen_pages.insert(page).second;   // true if the page was newly inserted
+typedef unsigned long long ull;
+
+//FIFO: evict the page that has been there the longest
+static std::deque<ull> fifo_queue;
+static std::unordered_set<ull> fifo_set;
+
+bool fifo_policy(ull page, size_t cap) {
+    if (fifo_set.count(page)) return false;          //FIFO ignores hits
+    if (fifo_queue.size() >= cap) {                  //evict the oldest
+        fifo_set.erase(fifo_queue.front());
+        fifo_queue.pop_front();
+    }
+    fifo_queue.push_back(page);
+    fifo_set.insert(page);
+    return true;                                     // fault
 }
 
 int main(int argc, char* argv[]) {
@@ -56,6 +72,8 @@ int main(int argc, char* argv[]) {
        return 1;
     }
 
+    bool (*access_page)(ull, size_t) = fifo_policy;
+
 
     pid_t ch_pid = fork();
     if (ch_pid == 0) {
@@ -77,7 +95,7 @@ int main(int argc, char* argv[]) {
         
         unsigned long mref = 0;                   
         unsigned long faults = 0;                   
-        unsigned long long last_page = ~0ULL;
+        ull last_page = ~0ULL;
       
         while(true) {
             int status;
@@ -90,12 +108,12 @@ int main(int argc, char* argv[]) {
             // PTRACE_GETREGS replaced PTRACE_GET_SYSCALL_INFO
             user_regs_struct regs;
             ptrace((__ptrace_request) PTRACE_GETREGS, ch_pid, nullptr, &regs);
-            unsigned long long mem_addr = regs.rip;
-            unsigned long long page_num = mem_addr / page_size;
+            ull mem_addr = regs.rip;
+            ull page_num = mem_addr / page_size;
 
             mref++;
             bool new_page = (page_num != last_page);
-            bool fault = access_page(page_num);
+            bool fault = access_page(page_num, num_pages);
             if (fault) faults++;
 
             if (quiet) {
