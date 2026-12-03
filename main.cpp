@@ -4,9 +4,16 @@
 #include <sys/wait.h>
 #include <sys/errno.h>
 #include <linux/ptrace.h>
-#include <sys/user.h> // needed for user_regs_struct
+#include <sys/user.h>
 #include <string>  
-#include <cstdlib>  // for atoi
+#include <cstdlib>
+#include <set>
+
+//Temporary for testing counter functionality
+std::set<unsigned long long> seen_pages;
+bool access_page(unsigned long long page) {
+    return seen_pages.insert(page).second;   // true if the page was newly inserted
+}
 
 int main(int argc, char* argv[]) {
     
@@ -67,6 +74,11 @@ int main(int argc, char* argv[]) {
         perror("After PTRACE_SYSCALL");
         // Get the system page size once before the loop
         long page_size = sysconf(_SC_PAGESIZE);
+        
+        unsigned long mref = 0;                   
+        unsigned long faults = 0;                   
+        unsigned long long last_page = ~0ULL;
+      
         while(true) {
             int status;
             pid_t who = wait(&status);
@@ -80,15 +92,31 @@ int main(int argc, char* argv[]) {
             ptrace((__ptrace_request) PTRACE_GETREGS, ch_pid, nullptr, &regs);
             unsigned long long mem_addr = regs.rip;
             unsigned long long page_num = mem_addr / page_size;
-            // Print the address and page number in hex
-            std::printf("At: %llx  Page: %llx\n", mem_addr, page_num);
+
+            mref++;
+            bool new_page = (page_num != last_page);
+            bool fault = access_page(page_num);
+            if (fault) faults++;
+
+            if (quiet) {
+    		if (fault) {
+        	    std::printf("Page Fault #%lu at %llx\n", faults, page_num); 
+		}
+	    } else if (new_page) {
+    		std::printf("[%lu/%lu] At: %llx  Page: %llx\n", mref, faults, mem_addr, page_num);
+	    } else if (verbose) {
+                std::printf("[%lu/%lu] At: %llx\n", mref, faults, mem_addr);
+            }
+            last_page = page_num;
+
 	    if (errno)
                 perror("After GET_SYSCALL_INFO");
          
             // PTRACE_SINGLESTEP replaced PTRACE_SYSCALL
             ptrace((__ptrace_request) PTRACE_SINGLESTEP, ch_pid, nullptr, nullptr);
         }
-        std::cout << "From Parent" << std::endl;
+        double pct = mref ? 100.0 * faults / mref : 0.0;
+        std::printf("Page Allocation: %d, RefCount: %lu, Page Faults: %lu (%.4f%%)\n", num_pages, mref, faults, pct);
     }
     return 0;
 }
