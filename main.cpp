@@ -180,15 +180,14 @@ int main(int argc, char* argv[]) {
         ptrace(static_cast<__ptrace_request>(PTRACE_TRACEME), getpid(), nullptr, nullptr);
         raise(SIGSTOP); // stop myself so the parent can start tracing
         execvp(argv[i], &argv[i]);
+
+	perror("execvp");   // only reached if execvp failed
+	_exit(1);
     } else {
         // Wait for the child to stop before starting to trace it
         wait(nullptr);
-        perror("After first wait in parent");
-        ptrace((__ptrace_request) PTRACE_SETOPTIONS, ch_pid, nullptr, PTRACE_O_TRACESYSGOOD);
-        perror("After PTRACE_SETOPTIONS");
         // PTRACE_SYSCALL replaced with PTRACE_SINGLESTEP so the child stops after every instruction
         ptrace((__ptrace_request) PTRACE_SINGLESTEP, ch_pid, nullptr, nullptr);
-        perror("After PTRACE_SYSCALL");
         // Get the system page size once before the loop
         long page_size = sysconf(_SC_PAGESIZE);
         
@@ -199,11 +198,7 @@ int main(int argc, char* argv[]) {
         while(true) {
             int status;
             pid_t who = wait(&status);
-            // Stop the loop when the child has exited so the final instruction isn't printed twice
-            if (WIFEXITED(status)) break;
-            if (errno)
-                perror("After parent wait in loop");
-            if (who == -1 || errno) break;
+            if (who == -1 || WIFEXITED(status) || WIFSIGNALED(status)) break;
             // PTRACE_GETREGS replaced PTRACE_GET_SYSCALL_INFO
             user_regs_struct regs;
             ptrace((__ptrace_request) PTRACE_GETREGS, ch_pid, nullptr, &regs);
@@ -225,9 +220,6 @@ int main(int argc, char* argv[]) {
                 std::printf("[%lu/%lu] At: %llx\n", mref, faults, mem_addr);
             }
             last_page = page_num;
-
-	    if (errno)
-                perror("After GET_SYSCALL_INFO");
          
             // PTRACE_SINGLESTEP replaced PTRACE_SYSCALL
             ptrace((__ptrace_request) PTRACE_SINGLESTEP, ch_pid, nullptr, nullptr);
