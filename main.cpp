@@ -17,22 +17,46 @@
 typedef unsigned long long ull;
 
 //FIFO: evict the page that has been there the longest
-static std::deque<ull> fifo_queue;
-static std::unordered_set<ull> fifo_set;
+static std::deque<ull> fifo_queue;           // front of the queue is oldest and back is newest
+static std::unordered_set<ull> fifo_set;     // set of all pages
 
 bool fifo_policy(ull page, size_t cap) {
-    if (fifo_set.count(page)) return false;          //FIFO ignores hits
-    if (fifo_queue.size() >= cap) {                  //evict the oldest
-        fifo_set.erase(fifo_queue.front());
+    // count returns 1 if the page is in the set and 0 if it is not found
+    if (fifo_set.count(page)) return false;          //FIFO ignores hits nothing todo
+    if (fifo_queue.size() >= cap) {                  //memory is full so evict the oldest
+        fifo_set.erase(fifo_queue.front());          // remove from the set first then the queue
         fifo_queue.pop_front();
     }
-    fifo_queue.push_back(page);
-    fifo_set.insert(page);
+    fifo_queue.push_back(page);                      // load the new page as the newest
+    fifo_set.insert(page);                           // record in set
     return true;                                     // fault
 }
 
+//LRU: evict the page that has been used the longest ago
+static std::list<ull> lru_list;			// list with the front as most recently used and back as least recently used
+static std::unordered_map<ull, std::list<ull>::iterator> lru_map;         // Maps each page to its node in lru_list
+
+bool lru_policy(ull page, size_t cap) {
+    // Look up the page. Will hold lru_map.end() if not found
+    // auto will figure the type out
+    auto it = lru_map.find(page);   
+
+    if (it != lru_map.end()) {                       // hit, page was found in map
+        lru_list.splice(lru_list.begin(), lru_list, it->second);         // update the list to move the page to front
+        return false;
+    }
+    if (lru_list.size() >= cap) {                    // if the list is full, then remove the back
+        lru_map.erase(lru_list.back());              // remove from map first
+        lru_list.pop_back();			     // then from list
+    }
+    lru_list.push_front(page);                      // add the page to the front for most recently used
+    lru_map[page] = lru_list.begin();               // record it's node in the map
+    return true;				    // miss is a page fault
+}
+
+
 int main(int argc, char* argv[]) {
-    
+        
     std::string policy = "fifo";
     int num_pages = 10;
     bool verbose = false;
@@ -73,7 +97,9 @@ int main(int argc, char* argv[]) {
     }
 
     bool (*access_page)(ull, size_t) = fifo_policy;
-
+    if (policy == "lru") {
+        access_page = lru_policy;
+    }
 
     pid_t ch_pid = fork();
     if (ch_pid == 0) {
