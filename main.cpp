@@ -54,9 +54,78 @@ bool lru_policy(ull page, size_t cap) {
     return true;				    // miss is a page fault
 }
 
+//Second Chance/Clock: implements fifo but you have a second chance if hit
+static std::vector<ull> clk_pages;                  // ring of frames
+static std::vector<bool> clk_ref;		    // holds the frames and associated bit
+static std::unordered_map<ull, size_t> clk_index;   // maps page number to it's frame number
+static size_t clk_hand = 0;                         // frame the clock is currently at
+
+bool clock_policy(ull page, size_t cap) {
+    // look up the page in index, will hold clk_index(end) if not found
+    // auto will figure out the type
+    auto it = clk_index.find(page);
+
+    if (it != clk_index.end()) {                    // hit, the page was found 
+        clk_ref[it->second] = true;		    // set the bit 
+        return false;
+    }
+
+    if (clk_pages.size() < cap) {                   // If not present and room available to add
+        clk_index[page] = clk_pages.size();         // map page to frame
+        clk_pages.push_back(page);                  // add to the back
+        clk_ref.push_back(true);                    // set the bit
+        return true;
+    }
+
+    while (clk_ref[clk_hand]) {                      // find which entry to take out
+        clk_ref[clk_hand] = false;                   // If 1, then set the bit to 0
+        clk_hand = (clk_hand + 1) % cap;             // go to next entry, wrapping if at the end
+    }
+
+    clk_index.erase(clk_pages[clk_hand]);            // take out the entry 
+    clk_pages[clk_hand] = page;                      // place the new page
+    clk_ref[clk_hand] = true;                        // set the bit and the reference
+    clk_index[page] = clk_hand;
+    clk_hand = (clk_hand + 1) % cap;                 // advance the hand, wrapping if at the end
+    return true;
+}
+
+
+//LFU: evict the least used entry
+struct LfuEntry { unsigned long count; ull loaded; };	// represents how many times it has been hit  and a count when there's a tie
+static std::unordered_map<ull, LfuEntry> lfu_pages;     // map each page to an entry
+static ull lfu_loads = 0;				// counter increases every time a page is loaded
+
+bool lfu_policy(ull page, size_t cap) {
+    // finds the page, and holds lfu_pages(end) if not found
+    // auto will figure out the type
+    auto it = lfu_pages.find(page);
+
+    if (it != lfu_pages.end()) {        	// hit since page was found 
+        it->second.count++;			// add to the count
+        return false;
+    }
+
+    if (lfu_pages.size() >= cap) { 	        // a miss with memory full, need to chose who to evict
+	auto victim = lfu_pages.begin();        // start with assuming first page
+	// scans every page to find the lowest count to evict
+        for (auto p = lfu_pages.begin(); p != lfu_pages.end(); ++p) {
+            if (p->second.count < victim->second.count ||
+                (p->second.count == victim->second.count &&    // tie breaker
+                 p->second.loaded < victim->second.loaded))
+                victim = p;
+        }
+	lfu_pages.erase(victim);		// remove the victim
+     }
+
+     lfu_pages[page] = {1, lfu_loads++};	// loads the new page with one count and increments the total load
+     return true;
+}
+
+
 
 int main(int argc, char* argv[]) {
-        
+                   
     std::string policy = "fifo";
     int num_pages = 10;
     bool verbose = false;
@@ -65,40 +134,16 @@ int main(int argc, char* argv[]) {
     // stay within bounds and stop before the traced program
     while (i < argc && argv[i][0] == '-') {
         std::string arg = argv[i];
-        if (arg == "-p") {
-            i++;      // allows the next loop to pass the policy name
-            if (i >= argc || argv[i][0] == '-') {
-                std::cerr << "Missing value for -p\n";
-                return 1;
-            }
-            policy = argv[i];
-             
-         } else if (arg == "-n") {
-            i++;
-            if (i >= argc || argv[i][0] == '-') {
-               std::cerr << "Missing value for -n\n";
-               return 1;
-            }
-            num_pages = atoi(argv[i]);
-         } else if (arg == "-v") {
-            verbose = true;
-         } else if (arg == "-q") {
-            quiet = true;
-         } else {
-            std::cerr << "Unknown option" << arg << "\n";
-            return 1;
-         }
-         i++;
-    }
-    // If there are no more arguments, then no program name was provided
-    if (i >= argc) {
-       std::cerr << "No program name was provided\n";
        return 1;
     }
 
     bool (*access_page)(ull, size_t) = fifo_policy;
     if (policy == "lru") {
         access_page = lru_policy;
+    } else if (policy == "clock") {
+        access_page = clock_policy;
+    } else if (policy == "lfu") {
+	access_page = lfu_policy;
     }
 
     pid_t ch_pid = fork();
