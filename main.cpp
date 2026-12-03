@@ -134,7 +134,35 @@ int main(int argc, char* argv[]) {
     // stay within bounds and stop before the traced program
     while (i < argc && argv[i][0] == '-') {
         std::string arg = argv[i];
-       return 1;
+        if (arg == "-p") {
+            i++;      // allows the next loop to pass the policy name
+            if (i >= argc || argv[i][0] == '-') {
+                std::cerr << "Missing value for -p\n";
+                return 1;
+            }
+            policy = argv[i];
+
+        } else if (arg == "-n") {
+            i++;
+            if (i >= argc || argv[i][0] == '-') {
+                std::cerr << "Missing value for -n\n";
+                return 1;
+            }
+            num_pages = atoi(argv[i]);
+        } else if (arg == "-v") {
+            verbose = true;
+        } else if (arg == "-q") {
+            quiet = true;
+        } else {
+            std::cerr << "Unknown option" << arg << "\n";
+            return 1;
+        }
+        i++;
+    }
+    // If there are no more arguments, then no program name was provided
+    if (i >= argc) {
+        std::cerr << "No program name was provided\n";
+        return 1;
     }
 
     bool (*access_page)(ull, size_t) = fifo_policy;
