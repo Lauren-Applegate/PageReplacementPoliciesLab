@@ -5,15 +5,57 @@
 #include <sys/errno.h>
 #include <linux/ptrace.h>
 #include <sys/user.h> // needed for user_regs_struct
+#include <string>  
+#include <cstdlib>  // for atoi
 
 int main(int argc, char* argv[]) {
+    
+    std::string policy = "fifo";
+    int num_pages = 10;
+    bool verbose = false;
+    bool quiet = false;
+    int i = 1;   // the first argument would be ./vmtrace, so skip that
+    // stay within bounds and stop before the traced program
+    while (i < argc && argv[i][0] == '-') {
+        std::string arg = argv[i];
+        if (arg == "-p") {
+            i++;      // allows the next loop to pass the policy name
+            if (i >= argc || argv[i][0] == '-') {
+                std::cerr << "Missing value for -p\n";
+                return 1;
+            }
+            policy = argv[i];
+             
+         } else if (arg == "-n") {
+            i++;
+            if (i >= argc || argv[i][0] == '-') {
+               std::cerr << "Missing value for -n\n";
+               return 1;
+            }
+            num_pages = atoi(argv[i]);
+         } else if (arg == "-v") {
+            verbose = true;
+         } else if (arg == "-q") {
+            quiet = true;
+         } else {
+            std::cerr << "Unknown option" << arg << "\n";
+            return 1;
+         }
+         i++;
+    }
+    // If there are no more arguments, then no program name was provided
+    if (i >= argc) {
+       std::cerr << "No program name was provided\n";
+       return 1;
+    }
+
+
     pid_t ch_pid = fork();
     if (ch_pid == 0) {
         // Tell parent to trace this process
         ptrace(static_cast<__ptrace_request>(PTRACE_TRACEME), getpid(), nullptr, nullptr);
         raise(SIGSTOP); // stop myself so the parent can start tracing
-        char *args[] = {(char *) "./short-loop", nullptr};
-        execvp(args[0], args);
+        execvp(argv[i], &argv[i]);
     } else {
         // Wait for the child to stop before starting to trace it
         wait(nullptr);
